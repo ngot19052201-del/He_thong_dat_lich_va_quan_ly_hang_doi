@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đặt lịch khám & Hàng đợi thời gian thực</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-slate-900">Hệ thống Đặt lịch khám & Quản lý Hàng đợi</h1>
+        <p class="text-xs text-slate-500">RESTful API + RabbitMQ Worker + SignalR Real-time (Đề tài 09)</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="signalrStatus" class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          Đang kết nối SignalR...
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- KHU VỰC BỆNH NHÂN -->
+    <section class="lg:col-span-5 space-y-6">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-slate-900">Khu vực Bệnh nhân — 1. Chọn bác sĩ &amp; giờ</h2>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Bác sĩ / Phòng khám</label>
+          <select id="doctorSelect" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Khung giờ còn chỗ</label>
+          <div id="slotsContainer" class="grid grid-cols-1 gap-2"></div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <h2 class="text-base font-semibold text-slate-900">2. Đặt lịch khám (POST /appointments → 202)</h2>
+        <form id="bookingForm" class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Họ và tên bệnh nhân *</label>
+            <input id="patientName" type="text" required placeholder="Nguyen Van A"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Số điện thoại *</label>
+            <input id="patientPhone" type="text" required placeholder="0912345678"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Ghi chú triệu chứng</label>
+            <input id="symptomNote" type="text" placeholder="Kham dinh ky / Sot nhe..."
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <button type="submit"
+            class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 px-4 rounded-lg text-sm transition">
+            Đặt lịch &amp; Lấy số thứ tự
+          </button>
+        </form>
+
+        <div id="bookingError" class="hidden rounded-lg p-3 text-xs border bg-red-50 text-red-800 border-red-200"></div>
+      </div>
+
+      <!-- Phiếu khám thời gian thực của bệnh nhân -->
+      <div id="myTicketCard" class="hidden bg-white rounded-xl shadow-sm border-2 border-blue-200 p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-slate-900 uppercase">Phiếu khám của bạn (Real-time)</h2>
+          <span id="ticketStatusBadge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Pending</span>
+        </div>
+        <div class="grid grid-cols-2 gap-3 bg-slate-50 rounded-lg p-3 text-center">
+          <div>
+            <div class="text-[11px] text-slate-500 uppercase">Số thứ tự của bạn</div>
+            <div id="ticketQueueNumber" class="text-3xl font-extrabold text-blue-700 mt-0.5">...</div>
+          </div>
+          <div>
+            <div class="text-[11px] text-slate-500 uppercase">Đang phục vụ số</div>
+            <div id="ticketCurrentServing" class="text-3xl font-extrabold text-slate-800 mt-0.5">0</div>
+          </div>
+        </div>
+        <div class="text-xs text-slate-600 space-y-1">
+          <div><b>Mã lịch hẹn:</b> <span id="ticketId" class="font-mono text-[11px]"></span></div>
+          <div><b>Bệnh nhân:</b> <span id="ticketPatient"></span> | <b>Bác sĩ:</b> <span id="ticketDoctor"></span></div>
+        </div>
+        <div class="flex gap-2 pt-1">
+          <button id="ticketRefreshBtn" type="button"
+            class="flex-1 border border-slate-300 hover:bg-slate-100 text-slate-700 py-2 rounded-lg text-xs font-medium">
+            Làm mới từ API (REST)
+          </button>
+          <button id="ticketCancelBtn" type="button"
+            class="flex-1 bg-red-600 hover:bg-red-700 text-white py-2 rounded-lg text-xs font-medium">
+            Hủy lịch (DELETE)
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <h2 class="text-base font-semibold text-slate-900">3. Tra cứu lịch hẹn bất kỳ</h2>
+        <div class="flex gap-2">
+          <input id="lookupIdInput" type="text" placeholder="Nhập Appointment ID (GUID)"
+            class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <button id="lookupBtn" type="button"
+            class="bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 rounded-lg text-xs font-medium">
+            Tra cứu
+          </button>
+        </div>
+        <div id="lookupResult" class="hidden rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- KHU VỰC ĐIỀU PHỐI / BÁC SĨ & HÀNG ĐỢI REAL-TIME -->
+    <section class="lg:col-span-7 space-y-6">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="inline-block text-[11px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded mb-1">
+              Khu vực Điều phối / Bác sĩ
+            </span>
+            <h2 class="text-base font-semibold text-slate-900" id="queueTitle">Hàng đợi phòng khám</h2>
+            <p class="text-xs text-slate-500" id="queueRoom">Phòng: --</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="refreshQueueBtn" type="button"
+              class="border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium">
+              Làm mới từ API
+            </button>
+            <button id="nextPatientBtn" type="button"
+              class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow-sm">
+              Gọi lượt tiếp theo
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div class="rounded-xl bg-blue-50 border border-blue-200 p-4 text-center">
+            <div class="text-xs font-medium text-blue-700 uppercase">Đang phục vụ số</div>
+            <div id="currentServingDisplay" class="text-4xl font-extrabold text-blue-900 mt-1">0</div>
+          </div>
+          <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center">
+            <div class="text-xs font-medium text-slate-600 uppercase">Đang chờ trong hàng</div>
+            <div id="waitingCountDisplay" class="text-4xl font-extrabold text-slate-900 mt-1">0</div>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-xs font-semibold text-slate-500 uppercase mb-2">Danh sách lượt khám</h3>
+          <div id="queueList" class="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden"></div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">Nhật ký cập nhật thời gian thực (SignalR)</h2>
+          <button id="clearLogBtn" type="button" class="text-xs text-slate-400 hover:text-slate-600">Xóa log</button>
+        </div>
+        <div id="eventLog" class="bg-slate-900 text-emerald-300 font-mono text-xs rounded-lg p-3 h-52 overflow-y-auto space-y-1">
+          <div class="text-slate-400">Chờ sự kiện từ Notification.Service...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let selectedDoctorId = null;
+    let selectedSlotId = null;
+    let activeAppointmentId = null;
+    let hubConnection = null;
+    let watchedDoctorId = null;
+
+    const doctorSelect = document.getElementById('doctorSelect');
+    const slotsContainer = document.getElementById('slotsContainer');
+    const bookingForm = document.getElementById('bookingForm');
+    const bookingError = document.getElementById('bookingError');
+    const myTicketCard = document.getElementById('myTicketCard');
+    const lookupIdInput = document.getElementById('lookupIdInput');
+    const lookupBtn = document.getElementById('lookupBtn');
+    const lookupResult = document.getElementById('lookupResult');
+    const refreshQueueBtn = document.getElementById('refreshQueueBtn');
+    const nextPatientBtn = document.getElementById('nextPatientBtn');
+    const eventLog = document.getElementById('eventLog');
+
+    function appendLog(msg) {
+      const time = new Date().toLocaleTimeString('vi-VN');
+      const div = document.createElement('div');
+      div.textContent = `[${time}] ${msg}`;
+      eventLog.prepend(div);
+    }
+
+    function setSignalRStatus(text, styleClass, dotClass) {
+      const el = document.getElementById('signalrStatus');
+      el.className = `inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium ${styleClass}`;
+      el.innerHTML = `<span class="w-2 h-2 rounded-full ${dotClass}"></span>${text}`;
+    }
+
+    function statusBadgeClass(status) {
+      if (status === 'Serving') return 'bg-emerald-100 text-emerald-800';
+      if (status === 'Confirmed') return 'bg-blue-100 text-blue-800';
+      if (status === 'Cancelled') return 'bg-red-100 text-red-800';
+      if (status === 'Completed') return 'bg-slate-200 text-slate-700';
+      return 'bg-amber-100 text-amber-800';
+    }
+
+    function renderMyTicket(appointment, currentServing) {
+      myTicketCard.classList.remove('hidden');
+      document.getElementById('ticketId').textContent = appointment.id;
+      document.getElementById('ticketPatient').textContent = appointment.patientName;
+      document.getElementById('ticketDoctor').textContent = appointment.doctorName;
+      document.getElementById('ticketQueueNumber').textContent = appointment.queueNumber ?? '...';
+      if (currentServing !== undefined) {
+        document.getElementById('ticketCurrentServing').textContent = currentServing;
+      }
+
+      const badge = document.getElementById('ticketStatusBadge');
+      badge.textContent = appointment.status;
+      badge.className = `px-2.5 py-1 rounded-full text-xs font-semibold ${statusBadgeClass(appointment.status)}`;
+    }
+
+    async function refreshActiveTicket() {
+      if (!activeAppointmentId) return;
+      const res = await fetch(`/api/appointments/${activeAppointmentId}`);
+      if (!res.ok) return;
+      const appt = await res.json();
+      const servingText = document.getElementById('currentServingDisplay').textContent;
+      renderMyTicket(appt, Number(servingText) || 0);
+    }
+
+    async function loadDoctors() {
+      const res = await fetch('/api/doctors');
+      const doctors = await res.json();
+      doctorSelect.innerHTML = doctors.map(d =>
+        `<option value="${d.id}">${d.fullName} — ${d.specialty} (${d.roomNumber})</option>`
+      ).join('');
+
+      if (doctors.length > 0) {
+        await onDoctorChanged(doctors[0].id);
+      }
+    }
+
+    async function onDoctorChanged(doctorId) {
+      selectedDoctorId = Number(doctorId);
+      selectedSlotId = null;
+      await Promise.all([loadSlots(selectedDoctorId), loadQueueStatus(selectedDoctorId)]);
+      await watchDoctorGroup(selectedDoctorId);
+    }
+
+    async function loadSlots(doctorId) {
+      const res = await fetch(`/api/doctors/${doctorId}/slots`);
+      if (!res.ok) return;
+      const slots = await res.json();
+
+      if (slots.length === 0) {
+        slotsContainer.innerHTML = '<div class="text-xs text-slate-400">Không có khung giờ nào.</div>';
+        return;
+      }
+
+      slotsContainer.innerHTML = slots.map((s, idx) => {
+        const disabled = s.remainingSpots <= 0;
+        if (idx === 0 && !disabled && !selectedSlotId) selectedSlotId = s.id;
+        const active = selectedSlotId === s.id;
+        return `
+          <button type="button" data-slot-id="${s.id}" ${disabled ? 'disabled' : ''}
+            class="slot-btn flex items-center justify-between px-3 py-2 rounded-lg border text-xs transition ${
+              disabled ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' :
+              active ? 'bg-blue-50 border-blue-500 text-blue-900 font-semibold' :
+              'bg-white border-slate-200 hover:border-blue-300'
+            }">
+            <span>${s.slotDate} | ${s.startTime} - ${s.endTime}</span>
+            <span class="px-2 py-0.5 rounded ${disabled ? 'bg-slate-200' : 'bg-emerald-100 text-emerald-800'}">
+              Còn ${s.remainingSpots}/${s.maxCapacity}
+            </span>
+          </button>`;
+      }).join('');
+
+      document.querySelectorAll('.slot-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedSlotId = Number(btn.dataset.slotId);
+          loadSlots(selectedDoctorId);
+        });
+      });
+    }
+
+    async function loadQueueStatus(doctorId) {
+      const res = await fetch(`/api/queues/${doctorId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      document.getElementById('queueTitle').textContent = `Hàng đợi: ${data.doctorName}`;
+      document.getElementById('queueRoom').textContent = `Phòng: ${data.roomNumber} | Cập nhật lúc: ${new Date(data.retrievedAt).toLocaleTimeString('vi-VN')}`;
+      document.getElementById('currentServingDisplay').textContent = data.currentServingNumber;
+      document.getElementById('waitingCountDisplay').textContent = data.waitingCount;
+      document.getElementById('ticketCurrentServing').textContent = data.currentServingNumber;
+
+      const queueList = document.getElementById('queueList');
+      if (data.items.length === 0) {
+        queueList.innerHTML = '<div class="p-4 text-center text-xs text-slate-400">Chưa có bệnh nhân nào trong hàng đợi.</div>';
+        return;
+      }
+
+      queueList.innerHTML = data.items.map(item => `
+        <div class="px-4 py-3 flex items-center justify-between gap-3 bg-white">
+          <div class="flex items-center gap-3">
+            <span class="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center font-bold text-slate-800 text-sm">
+              ${item.queueNumber ?? '...'}
+            </span>
+            <div>
+              <div class="text-sm font-medium text-slate-900">${item.patientName}</div>
+              <div class="text-xs text-slate-400 font-mono">${item.appointmentId} (${item.startTime}-${item.endTime})</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-1 rounded-full text-xs font-medium ${statusBadgeClass(item.status)}">${item.status}</span>
+            <button type="button" onclick="cancelAppointment('${item.appointmentId}')"
+              class="text-xs text-red-600 hover:underline">Hủy</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function cancelAppointment(id) {
+      const res = await fetch(`/api/appointments/${id}`, { method: 'DELETE' });
+      if (res.status === 204) {
+        appendLog(`DELETE /appointments/${id} -> 204 No Content`);
+        await Promise.all([loadSlots(selectedDoctorId), loadQueueStatus(selectedDoctorId), refreshActiveTicket()]);
+      } else {
+        const err = await res.json();
+        alert(`${err.code}: ${err.message}`);
+      }
+    }
+
+    bookingForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      bookingError.classList.add('hidden');
+
+      if (!selectedDoctorId || !selectedSlotId) {
+        bookingError.textContent = 'Vui lòng chọn bác sĩ và khung giờ còn chỗ.';
+        bookingError.classList.remove('hidden');
+        return;
+      }
+
+      const payload = {
+        doctorId: selectedDoctorId,
+        slotId: selectedSlotId,
+        patientName: document.getElementById('patientName').value,
+        patientPhone: document.getElementById('patientPhone').value,
+        symptomNote: document.getElementById('symptomNote').value || null
+      };
+
+      const res = await fetch('/api/appointments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const body = await res.json();
+      if (res.status === 202) {
+        activeAppointmentId = body.id;
+        lookupIdInput.value = body.id;
+        const serving = Number(document.getElementById('currentServingDisplay').textContent) || 0;
+        renderMyTicket(body, serving);
+        appendLog(`POST /appointments -> 202 Accepted (${body.id}, Status=${body.status})`);
+        await Promise.all([loadSlots(selectedDoctorId), loadQueueStatus(selectedDoctorId)]);
+      } else {
+        bookingError.innerHTML = `<b>${body.code}</b>: ${body.message}`;
+        bookingError.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('ticketRefreshBtn').addEventListener('click', async () => {
+      await Promise.all([refreshActiveTicket(), loadQueueStatus(selectedDoctorId)]);
+      appendLog('Lam moi tu REST API thanh cong.');
+    });
+
+    document.getElementById('ticketCancelBtn').addEventListener('click', async () => {
+      if (activeAppointmentId) {
+        await cancelAppointment(activeAppointmentId);
+      }
+    });
+
+    lookupBtn.addEventListener('click', async () => {
+      const id = lookupIdInput.value.trim();
+      if (!id) return;
+      const res = await fetch(`/api/appointments/${id}`);
+      const data = await res.json();
+      lookupResult.classList.remove('hidden');
+
+      if (!res.ok) {
+        lookupResult.innerHTML = `<span class="text-red-700 font-semibold">${data.code}: ${data.message}</span>`;
+        return;
+      }
+
+      lookupResult.innerHTML = `
+        <div><b>Bệnh nhân:</b> ${data.patientName} (${data.patientPhone})</div>
+        <div><b>Bác sĩ:</b> ${data.doctorName} | <b>Giờ:</b> ${data.startTime}-${data.endTime}</div>
+        <div><b>Số thứ tự:</b> ${data.queueNumber ?? 'Đang cấp...'} | <b>Trạng thái:</b> ${data.status}</div>
+      `;
+    });
+
+    refreshQueueBtn.addEventListener('click', () => {
+      if (selectedDoctorId) {
+        loadQueueStatus(selectedDoctorId);
+        loadSlots(selectedDoctorId);
+        refreshActiveTicket();
+      }
+    });
+
+    nextPatientBtn.addEventListener('click', async () => {
+      if (!selectedDoctorId) return;
+      const res = await fetch(`/api/doctors/${selectedDoctorId}/next-turn`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(`${data.code}: ${data.message}`);
+        return;
+      }
+      await Promise.all([loadQueueStatus(selectedDoctorId), refreshActiveTicket()]);
+    });
+
+    document.getElementById('clearLogBtn').addEventListener('click', () => {
+      eventLog.innerHTML = '';
+    });
+
+    doctorSelect.addEventListener('change', (e) => onDoctorChanged(e.target.value));
+
+    async function watchDoctorGroup(doctorId) {
+      if (!hubConnection || hubConnection.state !== signalR.HubConnectionState.Connected) return;
+      if (watchedDoctorId && watchedDoctorId !== doctorId) {
+        await hubConnection.invoke('LeaveDoctorQueue', watchedDoctorId.toString());
+      }
+      await hubConnection.invoke('JoinDoctorQueue', doctorId.toString());
+      watchedDoctorId = doctorId;
+      appendLog(`Da tham gia nhom SignalR doctor:${doctorId}`);
+    }
+
+    async function initSignalR() {
+      const cfgRes = await fetch('/api/config');
+      const { notificationHubUrl } = await cfgRes.json();
+
+      hubConnection = new signalR.HubConnectionBuilder()
+        .withUrl(notificationHubUrl)
+        .withAutomaticReconnect()
+        .build();
+
+      hubConnection.on('QueueStatusChanged', async (evt) => {
+        appendLog(`[SignalR] ${evt.eventType} | Doctor=${evt.doctorId} | QueueNumber=${evt.queueNumber ?? '-'} | Serving=${evt.currentServingNumber} | Status=${evt.status}`);
+        if (evt.doctorId === selectedDoctorId) {
+          // SignalR đẩy nhanh, REST chốt nguồn sự thật
+          await Promise.all([loadQueueStatus(selectedDoctorId), loadSlots(selectedDoctorId), refreshActiveTicket()]);
+          if (lookupIdInput.value.trim().toLowerCase() === evt.appointmentId.toLowerCase()) {
+            lookupBtn.click();
+          }
+        }
+      });
+
+      hubConnection.onreconnecting(() => {
+        setSignalRStatus('Đang kết nối lại SignalR...', 'bg-amber-100 text-amber-800', 'bg-amber-500');
+      });
+
+      hubConnection.onreconnected(async () => {
+        setSignalRStatus('Đã kết nối SignalR', 'bg-emerald-100 text-emerald-800', 'bg-emerald-500');
+        if (selectedDoctorId) {
+          await watchDoctorGroup(selectedDoctorId);
+          await Promise.all([loadQueueStatus(selectedDoctorId), refreshActiveTicket()]);
+        }
+      });
+
+      hubConnection.onclose(() => {
+        setSignalRStatus('Mất kết nối SignalR', 'bg-red-100 text-red-800', 'bg-red-500');
+      });
+
+      await hubConnection.start();
+      setSignalRStatus('Đã kết nối SignalR', 'bg-emerald-100 text-emerald-800', 'bg-emerald-500');
+      if (selectedDoctorId) {
+        await watchDoctorGroup(selectedDoctorId);
+      }
+    }
+
+    (async () => {
+      await loadDoctors();
+      try {
+        await initSignalR();
+      } catch (err) {
+        setSignalRStatus('Lỗi kết nối SignalR', 'bg-red-100 text-red-800', 'bg-red-500');
+        appendLog(`Loi SignalR: ${err.message}`);
+      }
+    })();
+  </script>
+</body>
+</html>

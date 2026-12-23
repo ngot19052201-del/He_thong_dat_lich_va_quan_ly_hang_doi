@@ -1,0 +1,65 @@
+@api = http://localhost:5000
+@notify = http://localhost:5001
+
+### 1. Kiểm tra Appointment.API → 200 OK
+GET {{api}}/
+
+### 2. Health check DB & RabbitMQ → 200 OK
+GET {{api}}/health
+
+### 3. Danh sách bác sĩ → 200 OK
+GET {{api}}/doctors
+
+### 4. Khung giờ còn chỗ của bác sĩ 1 → 200 OK
+GET {{api}}/doctors/1/slots
+
+### 5. Bác sĩ không tồn tại → 404 Not Found + ApiError
+GET {{api}}/doctors/999/slots
+
+### 6. Đặt lịch khám hợp lệ → 202 Accepted + Location
+# @name createAppointment
+POST {{api}}/appointments
+Content-Type: application/json
+
+{
+  "doctorId": 1,
+  "slotId": 1,
+  "patientName": "Nguyen Van An",
+  "patientPhone": "0912345678",
+  "symptomNote": "Kham dinh ky"
+}
+
+### 7. Đọc lại lịch hẹn vừa tạo (nguồn sự thật: Status=Confirmed, QueueNumber) → 200 OK
+GET {{api}}/appointments/{{createAppointment.response.body.$.id}}
+
+### 8. Tra cứu lịch hẹn không tồn tại → 404 Not Found + ApiError
+GET {{api}}/appointments/00000000-0000-0000-0000-000000000000
+
+### 9. Đặt lịch thiếu thông tin → 400 Bad Request + ApiError (INVALID_APPOINTMENT)
+POST {{api}}/appointments
+Content-Type: application/json
+
+{
+  "doctorId": 1,
+  "slotId": 1,
+  "patientName": "",
+  "patientPhone": ""
+}
+
+### 10. Xem trạng thái hàng đợi bác sĩ 1 → 200 OK
+GET {{api}}/queues/1
+
+### 11. Bác sĩ 1 gọi lượt tiếp theo → 200 OK
+POST {{api}}/doctors/1/next-turn
+
+### 12. Gọi lượt tiếp theo khi bác sĩ 2 chưa có bệnh nhân chờ → 409 Conflict + ApiError (NO_WAITING_PATIENT)
+POST {{api}}/doctors/2/next-turn
+
+### 13. Hủy lịch hẹn vừa tạo → 204 No Content
+DELETE {{api}}/appointments/{{createAppointment.response.body.$.id}}
+
+### 14. Hủy lại chính lịch hẹn đã hủy → 409 Conflict + ApiError (CANNOT_CANCEL)
+DELETE {{api}}/appointments/{{createAppointment.response.body.$.id}}
+
+### 15. Bắt tay SignalR Hub (/hubs/queue) → 200 OK + connectionId
+POST {{notify}}/hubs/queue/negotiate?negotiateVersion=1

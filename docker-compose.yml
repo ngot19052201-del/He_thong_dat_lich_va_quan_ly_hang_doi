@@ -1,0 +1,132 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: clinic-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-clinic_queue}
+      POSTGRES_USER: ${POSTGRES_USER:-clinic_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clinic_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clinic_user} -d ${POSTGRES_DB:-clinic_queue}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - clinic-net
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: clinic-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - clinic-net
+
+  appointment-api:
+    build:
+      context: .
+      dockerfile: src/Appointment.API/Dockerfile
+    container_name: clinic-appointment-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:5000
+      ConnectionStrings__ClinicDb: Host=postgres;Port=5432;Database=${POSTGRES_DB:-clinic_queue};Username=${POSTGRES_USER:-clinic_user};Password=${POSTGRES_PASSWORD:-clinic_pass}
+      RabbitMQ__HostName: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__UserName: ${RABBITMQ_USER:-guest}
+      RabbitMQ__Password: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - clinic-net
+
+  queue-worker:
+    build:
+      context: .
+      dockerfile: src/Queue.Worker/Dockerfile
+    container_name: clinic-queue-worker
+    environment:
+      DOTNET_ENVIRONMENT: Development
+      ConnectionStrings__ClinicDb: Host=postgres;Port=5432;Database=${POSTGRES_DB:-clinic_queue};Username=${POSTGRES_USER:-clinic_user};Password=${POSTGRES_PASSWORD:-clinic_pass}
+      RabbitMQ__HostName: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__UserName: ${RABBITMQ_USER:-guest}
+      RabbitMQ__Password: ${RABBITMQ_PASS:-guest}
+      Worker__PrefetchCount: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - clinic-net
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/Notification.Service/Dockerfile
+    container_name: clinic-notification-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:5001
+      RabbitMQ__HostName: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__UserName: ${RABBITMQ_USER:-guest}
+      RabbitMQ__Password: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "5001:5001"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - clinic-net
+
+  patient-client:
+    build:
+      context: .
+      dockerfile: src/Patient.Client/Dockerfile
+    container_name: clinic-patient-client
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:5002
+      Api__BaseUrl: http://appointment-api:5000
+      Notification__PublicHubUrl: http://localhost:5001/hubs/queue
+    ports:
+      - "5002:5002"
+    depends_on:
+      - appointment-api
+      - notification-service
+    restart: unless-stopped
+    networks:
+      - clinic-net
+
+volumes:
+  pgdata:
+  rabbitmqdata:
+
+networks:
+  clinic-net:
+    driver: bridge

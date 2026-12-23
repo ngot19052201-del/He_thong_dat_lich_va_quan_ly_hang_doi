@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Appointment.API/Appointment.API.csproj" />
+    <Project Path="src/Clinic.Contracts/Clinic.Contracts.csproj" />
+    <Project Path="src/Notification.Service/Notification.Service.csproj" />
+    <Project Path="src/Patient.Client/Patient.Client.csproj" />
+    <Project Path="src/Queue.Worker/Queue.Worker.csproj" />
+  </Folder>
+</Solution>
